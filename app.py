@@ -6,6 +6,77 @@ import plotly.graph_objects as go
 import streamlit as st
 
 st.set_page_config(page_title="Portfolio Risk & VaR Simulator", layout="wide")
+
+# Session-local appearance control; no simulation or portfolio settings are changed.
+try:
+    initial_theme = "Dark" if st.context.theme.type == "dark" else "Light"
+except (AttributeError, RuntimeError):
+    initial_theme = "Light"
+_, theme_col = st.columns([4, 1])
+with theme_col:
+    theme_choice = st.radio("Theme", ["Light", "Dark"],
+                            index=0 if initial_theme == "Light" else 1,
+                            horizontal=True, key="dashboard_appearance",
+                            label_visibility="collapsed")
+
+dark_mode = theme_choice == "Dark"
+bg = "#0e1117" if dark_mode else "#ffffff"
+panel = "#202633" if dark_mode else "#f0f2f6"
+fg = "#fafafa" if dark_mode else "#262730"
+border = "#414958" if dark_mode else "#d7dce4"
+grid = "#363e4a" if dark_mode else "#e5e7eb"
+st.markdown(f"""
+<style>
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {{
+    background: {bg} !important; color: {fg} !important;
+    color-scheme: {"dark" if dark_mode else "light"};
+}}
+[data-testid="stSidebar"], [data-testid="stSidebarContent"] {{
+    background: {panel} !important; color: {fg} !important;
+}}
+[data-testid="stMarkdownContainer"]:not(:has(.risk-heading)),
+[data-testid="stHeading"], [data-testid="stWidgetLabel"],
+[data-testid="stMetricLabel"], [data-testid="stMetricValue"],
+[data-testid="stCaptionContainer"], [data-testid="stRadio"],
+[data-testid="stCheckbox"], [data-testid="stSlider"],
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary p {{
+    color: {fg} !important;
+}}
+[data-testid="stAppViewContainer"] :is(input, textarea),
+[data-testid="stSidebar"] :is(input, textarea),
+[data-baseweb="select"] > div, [data-baseweb="input"],
+[data-baseweb="base-input"], [data-baseweb="popover"] [role="listbox"],
+[data-baseweb="popover"] [role="option"] {{
+    background-color: {panel} !important; color: {fg} !important;
+    border-color: {border} !important;
+}}
+[data-baseweb="select"] :is(span, svg), [data-baseweb="popover"] [role="option"] *,
+[data-testid="stHeader"] button, [data-testid="stHeader"] svg {{
+    color: {fg} !important;
+}}
+[data-testid="stButton"] button, [data-testid="stDownloadButton"] button,
+[data-testid="stNumberInput"] button, [data-testid="stExpander"] details,
+[data-testid="stVerticalBlockBorderWrapper"] {{
+    background-color: {bg} !important; color: {fg} !important;
+    border-color: {border} !important;
+}}
+[data-testid="stButton"] button p, [data-testid="stDownloadButton"] button p,
+[data-testid="stRadio"] label p, [data-testid="stCheckbox"] label p {{
+    color: {fg} !important;
+}}
+</style>
+""", unsafe_allow_html=True)
+
+def themed_plotly_chart(fig, **kwargs):
+    # Explicit layout colors ensure Plotly follows the dashboard control.
+    fig.update_layout(paper_bgcolor=bg, plot_bgcolor=bg,
+                      font_color=fg, legend_font_color=fg,
+                      title_font_color=fg)
+    fig.update_xaxes(gridcolor=grid, linecolor=border, tickfont_color=fg,
+                     title_font_color=fg, zerolinecolor=border)
+    fig.update_yaxes(gridcolor=grid, linecolor=border, tickfont_color=fg,
+                     title_font_color=fg, zerolinecolor=border)
+    return st.plotly_chart(fig, **kwargs)
 st.markdown("""
 <style>
 .risk-heading {
@@ -228,7 +299,7 @@ def show_allocation_pie(frame, group, title, colors, key):
                       hovertemplate="%{label}<br>Weight: %{percent:.2%}<br>PKR %{customdata[0]:,.0f}<extra></extra>")
     fig.update_layout(height=320, margin=dict(l=12, r=12, t=45, b=12),
                       legend=dict(orientation="h", y=-0.05))
-    st.plotly_chart(fig, use_container_width=True, key=key)
+    themed_plotly_chart(fig, use_container_width=True, key=key)
 
 for start in range(0, len(configured), 2):
     cols = st.columns(2)
@@ -283,12 +354,12 @@ with left:
     fig = px.bar(comparison, x="Portfolio", y=["Annual return (%)", "Annual volatility (%)"],
                  barmode="group", title="Annual return vs volatility",
                  labels={"value": "Percent", "variable": "Metric"})
-    st.plotly_chart(fig, use_container_width=True, key="compare_return_vol")
+    themed_plotly_chart(fig, use_container_width=True, key="compare_return_vol")
 with right:
     fig = px.bar(comparison, x="Portfolio", y=["VaR (%)", "ES (%)", "Historical VaR (%)"],
                  barmode="group", title="Risk comparison",
                  labels={"value": "Percent of investment", "variable": "Metric"})
-    st.plotly_chart(fig, use_container_width=True, key="compare_risk")
+    themed_plotly_chart(fig, use_container_width=True, key="compare_risk")
 
 st.subheader("Individual portfolio analysis")
 detail_id = st.selectbox("Choose a portfolio for detailed charts", list(results),
@@ -344,7 +415,7 @@ risk_fig.update_layout(
                                                      frame=dict(duration=60, redraw=False),
                                                      transition=dict(duration=0))])])],
 )
-st.plotly_chart(risk_fig, use_container_width=True)
+themed_plotly_chart(risk_fig, use_container_width=True)
 st.caption(f"At {conf:.0%} confidence, the orange marker is the VaR threshold "
            f"(PKR {var_mc * investment:,.0f}). The worst {1-conf:.0%} of simulated "
            f"outcomes average PKR {es_mc * investment:,.0f} in loss.")
@@ -366,12 +437,12 @@ with left:
                       yaxis_title="Simulated scenarios")
     fig.add_vline(x=-var_mc * 100, line_color="orange", annotation_text="VaR")
     fig.add_vline(x=-es_mc * 100, line_color="red", annotation_text="ES")
-    st.plotly_chart(fig, use_container_width=True)
+    themed_plotly_chart(fig, use_container_width=True)
 
 with right:
     fig2 = px.imshow(rets.corr().round(2), text_auto=True, zmin=-1, zmax=1,
                      color_continuous_scale="RdBu_r", title="Correlation matrix")
-    st.plotly_chart(fig2, use_container_width=True)
+    themed_plotly_chart(fig2, use_container_width=True)
 
 st.divider()
 st.subheader("Portfolio loss curves")
@@ -383,6 +454,6 @@ for p in results.values():
 compare_fig.add_vline(x=conf * 100, line_dash="dash", annotation_text="VaR confidence")
 compare_fig.update_layout(xaxis_title="Loss percentile", yaxis_title="Loss (% of investment)",
                           hovermode="x unified", legend_title="Portfolio")
-st.plotly_chart(compare_fig, use_container_width=True, key="compare_curves")
+themed_plotly_chart(compare_fig, use_container_width=True, key="compare_curves")
 
 st.caption("Model assumes normally distributed returns; actual returns may have fat tails. Automatic inverse-volatility allocation is a historical risk heuristic, not a guarantee or an optimized investment recommendation.")
