@@ -58,6 +58,37 @@ presets = {name: [s for s in tickers if s in all_stocks]
 presets = {name: tickers for name, tickers in presets.items() if tickers}
 presets["All stocks"] = all_stocks
 presets["Custom"] = []
+stock_sectors = {stock: sector for sector, stocks in sector_map.items() for stock in stocks}
+
+def sector_of(stock):
+    return stock_sectors.get(stock, "Other")
+
+def inverse_vol(returns):
+    # Positive floor prevents division by zero for constant return series.
+    sigma = np.maximum(returns.std(ddof=1).to_numpy(dtype=float), 1e-8)
+    inverse = 1.0 / sigma
+    return inverse / inverse.sum()
+
+def automatic_weights(returns, stocks):
+    # Allocate to sectors by inverse volatility, then to stocks within each sector.
+    groups = {sector: [s for s in stocks if sector_of(s) == sector]
+              for sector in dict.fromkeys(sector_of(s) for s in stocks)}
+    within = {}
+    sector_returns = {}
+    for sector, members in groups.items():
+        local = inverse_vol(returns[members])
+        within[sector] = dict(zip(members, local))
+        sector_returns[sector] = returns[members].to_numpy() @ local
+    sector_w = dict(zip(groups, inverse_vol(pd.DataFrame(sector_returns))))
+    return np.array([sector_w[sector_of(s)] * within[sector_of(s)][s] for s in stocks])
+
+def allocation_table(p):
+    frame = pd.DataFrame({"Stock": p["stocks"],
+                          "Sector": [sector_of(s) for s in p["stocks"]],
+                          "Weight (%)": p["weights"] * 100,
+                          "Investment (PKR)": p["weights"] * p["investment"]})
+    return frame
+
 
 st.sidebar.header("Common simulation settings")
 default_investment = st.sidebar.number_input("Default investment (PKR)", min_value=1000,
@@ -94,29 +125,53 @@ for config in st.session_state.portfolio_configs:
     pid, preset = config["id"], config["preset"]
     default_stocks = presets.get(preset, [])
     default_name = preset if preset != "Custom" else f"Custom {pid + 1}"
-    with st.expander(f"Portfolio {pid + 1} · {preset}", expanded=False):
+    with st.expander(f"Portfolio {pid + 1} · {preset} — allocation settings", expanded=True):
         a, b = st.columns([3, 2])
         name = a.text_input("Portfolio name", value=default_name, key=f"name_{pid}").strip()
         name = name or f"Portfolio {pid + 1}"
         capital = b.number_input("Investment (PKR)", min_value=1000,
                                  value=int(default_investment), step=10000, key=f"capital_{pid}")
         selected = st.multiselect("Stocks", all_stocks, default=default_stocks, key=f"stocks_{pid}")
-        equal = st.checkbox("Equal weights", value=True, key=f"equal_{pid}")
-        raw = []
+        mode = st.radio("Weight allocation method",
+                        ["Automatic (inverse volatility)", "Equal stock weights",
+                         "Manual stock weights", "Manual sector weights"],
+                        key=f"allocation_mode_{pid}", horizontal=True)
         if selected:
-            if equal:
-                raw = [1.0] * len(selected)
-            else:
+            raw = None
+            if mode == "Automatic (inverse volatility)":
+                st.caption("Automatic: lower-volatility sectors receive larger allocations; "
+                           "within each sector, lower-volatility stocks receive larger allocations. "
+                           "Calculated from the shared historical sample.")
+            elif mode == "Equal stock weights":
+                raw = np.ones(len(selected))
+            elif mode == "Manual stock weights":
+                st.caption("Enter a percentage for each stock. If the sum is not 100, inputs are normalized proportionally.")
                 cols = st.columns(min(len(selected), 3))
-                for i, stock in enumerate(selected):
-                    raw.append(cols[i % len(cols)].slider(stock, 0, 100, 100 // len(selected),
-                                                          key=f"weight_{pid}_{stock}"))
-            if sum(raw) > 0:
-                w = np.asarray(raw, dtype=float) / sum(raw)
-                st.caption("Normalized allocation: " + " · ".join(
-                    f"{s} {v:.1%}" for s, v in zip(selected, w)))
+                raw = np.array([cols[i % len(cols)].number_input(
+                    f"{stock} (%)", min_value=0.0, max_value=100.0,
+                    value=round(100 / len(selected), 2), step=1.0,
+                    key=f"manual_stock_{pid}_{stock}") for i, stock in enumerate(selected)])
+            else:
+                sectors = list(dict.fromkeys(sector_of(s) for s in selected))
+                st.caption("Enter sector percentages. Within each sector, its share is split equally among selected stocks.")
+                cols = st.columns(min(len(sectors), 3))
+                sector_raw = {sector: cols[i % len(cols)].number_input(
+                    f"{sector} (%)", min_value=0.0, max_value=100.0,
+                    value=round(100 / len(sectors), 2), step=1.0,
+                    key=f"manual_sector_{pid}_{sector}") for i, sector in enumerate(sectors)}
+                raw = np.array([sector_raw[sector_of(s)] /
+                                sum(sector_of(t) == sector_of(s) for t in selected)
+                                for s in selected])
+            if raw is None or raw.sum() > 0:
+                w = None if raw is None else raw / raw.sum()
+                if w is not None:
+                    st.caption(f"Input total: {raw.sum():.2f}%. Normalized stock weights: " +
+                               " · ".join(f"{s} {v:.1%}" for s, v in zip(selected, w))
+                               if mode.startswith("Manual") else
+                               "Stock weights: " + " · ".join(f"{s} {v:.1%}" for s, v in zip(selected, w)))
                 configured.append({"id": pid, "name": name, "label": f"{name} · #{pid + 1}",
-                                   "stocks": selected, "weights": w, "investment": capital})
+                                   "stocks": selected, "weights": w, "investment": capital,
+                                   "allocation_mode": mode})
             else:
                 st.warning("At least one weight must be positive.")
         else:
@@ -149,6 +204,50 @@ def simulate_market(returns, horizon, n_sims, seed):
     z = rng.standard_normal((int(n_sims), len(mu)))
     return horizon * mu + np.sqrt(horizon) * (z @ root.T), mu, cov
 
+for p in configured:
+    if p["weights"] is None:
+        p["weights"] = automatic_weights(common, p["stocks"])
+
+st.subheader("All portfolio allocations")
+st.caption("Every configured portfolio has its own chart. Allocation percentages and PKR amounts "
+           "are the actual weights used in its risk calculations.")
+allocation_view = st.radio("Pie chart breakdown", ["Sector weights", "Stock weights", "Both"],
+                           horizontal=True, key="allocation_view")
+sector_colors = dict(zip(sector_map, px.colors.qualitative.Safe))
+sector_colors["Other"] = "#888888"
+stock_colors = {stock: px.colors.qualitative.Plotly[i % len(px.colors.qualitative.Plotly)]
+                for i, stock in enumerate(all_stocks)}
+
+def show_allocation_pie(frame, group, title, colors, key):
+    grouped = frame.groupby(group, sort=False, as_index=False)[["Weight (%)", "Investment (PKR)"]].sum()
+    grouped = grouped[grouped["Weight (%)"] > 0]
+    fig = px.pie(grouped, names=group, values="Weight (%)", hole=0.45,
+                 title=title, color=group, color_discrete_map=colors,
+                 custom_data=["Investment (PKR)"])
+    fig.update_traces(textposition="inside", textinfo="label+percent", sort=False,
+                      hovertemplate="%{label}<br>Weight: %{percent:.2%}<br>PKR %{customdata[0]:,.0f}<extra></extra>")
+    fig.update_layout(height=320, margin=dict(l=12, r=12, t=45, b=12),
+                      legend=dict(orientation="h", y=-0.05))
+    st.plotly_chart(fig, use_container_width=True, key=key)
+
+for start in range(0, len(configured), 2):
+    cols = st.columns(2)
+    for col, p in zip(cols, configured[start:start + 2]):
+        with col:
+            with st.container(border=True):
+                st.markdown(f"**{p['label']}**")
+                st.caption(f"PKR {p['investment']:,.0f} · {p['allocation_mode']}")
+                frame = allocation_table(p)
+                if allocation_view in ("Sector weights", "Both"):
+                    show_allocation_pie(frame, "Sector", "Sector allocation", sector_colors,
+                                        f"sector_pie_{p['id']}")
+                if allocation_view in ("Stock weights", "Both"):
+                    show_allocation_pie(frame, "Stock", "Stock allocation", stock_colors,
+                                        f"stock_pie_{p['id']}")
+                st.dataframe(frame.round(2), hide_index=True, use_container_width=True,
+                             key=f"allocation_table_{p['id']}")
+                st.caption(f"Total allocated: {p['weights'].sum():.0%}")
+
 market, mu_all, cov_all = simulate_market(common, horizon, n_sims, seed)
 rows, results = [], {}
 alpha = 1 - conf
@@ -164,7 +263,7 @@ for p in configured:
     historical = float(-np.percentile(common.to_numpy() @ vector, alpha * 100) * np.sqrt(horizon))
     result = dict(p, vector=vector, mean=mean, vol=vol, var=var, es=es, historical=historical)
     results[p["id"]] = result
-    rows.append({"Portfolio": p["label"], "Stocks": ", ".join(p["stocks"]),
+    rows.append({"Portfolio": p["label"], "Allocation method": p["allocation_mode"], "Stocks": ", ".join(p["stocks"]),
                  "Investment (PKR)": p["investment"], "Annual return (%)": mean * 252 * 100,
                  "Annual volatility (%)": vol * np.sqrt(252) * 100,
                  "VaR (%)": var * 100, "VaR (PKR)": var * p["investment"],
@@ -286,7 +385,4 @@ with right:
                      color_continuous_scale="RdBu_r", title="Correlation matrix")
     st.plotly_chart(fig2, use_container_width=True)
 
-w_df = pd.DataFrame({"Stock": selected, "Weight (%)": (weights * 100).round(2)})
-fig3 = px.pie(w_df, names="Stock", values="Weight (%)", title="Portfolio weights")
-st.plotly_chart(fig3, use_container_width=True)
-st.caption("Model normal distribution maanta hai; real returns mein fat tails ho sakti hain.")
+st.caption("Model assumes normally distributed returns; actual returns may have fat tails. Automatic inverse-volatility allocation is a historical risk heuristic, not a guarantee or an optimized investment recommendation.")
