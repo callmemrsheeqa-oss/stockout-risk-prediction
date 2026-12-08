@@ -290,18 +290,6 @@ with right:
                  labels={"value": "Percent of investment", "variable": "Metric"})
     st.plotly_chart(fig, use_container_width=True, key="compare_risk")
 
-st.subheader("Portfolio loss curves")
-levels_compare = np.unique(np.append(np.arange(50, 100, .5), [conf * 100, 99.9]))
-compare_fig = go.Figure()
-for p in results.values():
-    loss = np.percentile(-(market @ p["vector"]) * 100, levels_compare)
-    compare_fig.add_scatter(x=levels_compare, y=loss, mode="lines", name=p["label"])
-compare_fig.add_vline(x=conf * 100, line_dash="dash", annotation_text="VaR confidence")
-compare_fig.update_layout(xaxis_title="Loss percentile", yaxis_title="Loss (% of investment)",
-                          hovermode="x unified", legend_title="Portfolio")
-st.plotly_chart(compare_fig, use_container_width=True, key="compare_curves")
-
-st.divider()
 st.subheader("Individual portfolio analysis")
 detail_id = st.selectbox("Choose a portfolio for detailed charts", list(results),
                          format_func=lambda pid: results[pid]["label"], key="detail_portfolio")
@@ -384,5 +372,17 @@ with right:
     fig2 = px.imshow(rets.corr().round(2), text_auto=True, zmin=-1, zmax=1,
                      color_continuous_scale="RdBu_r", title="Correlation matrix")
     st.plotly_chart(fig2, use_container_width=True)
+
+st.divider()
+st.subheader("Portfolio loss curves")
+levels_compare = np.unique(np.append(np.arange(50, 100, .5), [conf * 100, 99.9]))
+compare_fig = go.Figure()
+for p in results.values():
+    loss = np.percentile(-(market @ p["vector"]) * 100, levels_compare)
+    compare_fig.add_scatter(x=levels_compare, y=loss, mode="lines", name=p["label"])
+compare_fig.add_vline(x=conf * 100, line_dash="dash", annotation_text="VaR confidence")
+compare_fig.update_layout(xaxis_title="Loss percentile", yaxis_title="Loss (% of investment)",
+                          hovermode="x unified", legend_title="Portfolio")
+st.plotly_chart(compare_fig, use_container_width=True, key="compare_curves")
 
 st.caption("Model assumes normally distributed returns; actual returns may have fat tails. Automatic inverse-volatility allocation is a historical risk heuristic, not a guarantee or an optimized investment recommendation.")
