@@ -123,12 +123,14 @@ playback = [
 ]
 spread = max(float(np.ptp(loss_quantiles)) * 0.08, 1.0)
 risk_fig.update_layout(
-    showlegend=False, margin=dict(t=15, b=75), height=380,
+    showlegend=False, margin=dict(t=64, b=58), height=400,
     xaxis=dict(title="Percentile of simulated loss", range=[49, 101]),
     yaxis=dict(title=f"{horizon}-day portfolio loss (PKR)", tickformat=",.0f",
                range=[loss_quantiles.min() - spread, loss_quantiles.max() + spread]),
-    updatemenus=[dict(type="buttons", x=0, y=-0.22, xanchor="left", yanchor="top",
-                      buttons=[dict(label="▶ Play", method="animate",
+    updatemenus=[dict(type="buttons", x=0, y=1.04, xanchor="left", yanchor="bottom",
+                      bgcolor="#e1fff5", bordercolor="#16735f", borderwidth=2,
+                      font=dict(color="#102f29", size=16), showactive=False,
+                      buttons=[dict(label="▶ Play animation", method="animate",
                                     args=[playback, dict(mode="immediate",
                                                      frame=dict(duration=60, redraw=False),
                                                      transition=dict(duration=0))])])],
