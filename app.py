@@ -6,7 +6,28 @@ import plotly.graph_objects as go
 import streamlit as st
 
 st.set_page_config(page_title="Portfolio Risk & VaR Simulator", layout="wide")
-st.title("Portfolio Risk and Value-at-Risk Simulator (PSX)")
+st.markdown("""
+<style>
+.risk-heading {
+    position: relative; overflow: hidden; isolation: isolate;
+    padding: clamp(1.2rem, 4vw, 2.8rem); margin-bottom: 1.3rem;
+    border-radius: 18px; background: linear-gradient(110deg, #0b192d, #103748);
+    border-bottom: 3px solid #48d9bd; color: white;
+}
+.risk-heading small { color: #81e2d2; letter-spacing: .12em; font-weight: 650; }
+.risk-heading h1 { color: white; font-size: clamp(1.7rem, 4vw, 3rem); max-width: 20ch; }
+.risk-heading::after {
+    content: ""; position: absolute; inset: 0; z-index: -1;
+    background: repeating-linear-gradient(115deg, transparent 0 20px, #79e7cb17 21px 22px);
+    mask-image: linear-gradient(90deg, transparent 25%, black);
+    animation: risk-enter 1.4s ease-out both;
+}
+@keyframes risk-enter { from { transform: translateX(6%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .risk-heading::after { animation: none; } }
+</style>
+<header class="risk-heading"><small>PSX &nbsp; / &nbsp; STOCHASTIC CALCULUS</small>
+<h1>Portfolio Risk and Value-at-Risk Simulator</h1></header>
+""", unsafe_allow_html=True)
 
 @st.cache_data
 def load_returns(source):
@@ -81,11 +102,57 @@ c4.metric(f"ES {int(conf*100)}% ({horizon} din)", f"PKR {es_mc*investment:,.0f}"
 
 st.caption(f"Historical VaR (comparison): {var_hist*100:.2f} %  ->  PKR {var_hist*investment:,.0f}")
 
+st.subheader("Portfolio loss by percentile")
+st.caption("Press Play to trace simulated outcomes from the median into the high-loss tail. "
+           "Hover for the PKR amount. Negative loss means a gain.")
+levels = np.unique(np.append(np.arange(50, 100, 0.5), [conf * 100, 99.9]))
+loss_quantiles = np.percentile(-port_sim * investment, levels)
+loss_curve = go.Scatter(
+    x=levels, y=loss_quantiles, mode="lines", line=dict(color="#169b88", width=3),
+    hovertemplate="Percentile %{x:.1f}<br>Loss PKR %{y:,.0f}<extra></extra>",
+)
+risk_fig = go.Figure(loss_curve)
+risk_fig.add_scatter(
+    x=[conf * 100], y=[var_mc * investment], mode="markers", name="Selected VaR",
+    marker=dict(size=12, color="#f08739"),
+    hovertemplate="VaR %{x:.0f}%<br>PKR %{y:,.0f}<extra></extra>",
+)
+playback = [
+    go.Frame(data=[go.Scatter(x=levels[:end], y=loss_quantiles[:end])], traces=[0])
+    for end in list(range(1, len(levels), 3)) + [len(levels)]
+]
+spread = max(float(np.ptp(loss_quantiles)) * 0.08, 1.0)
+risk_fig.update_layout(
+    showlegend=False, margin=dict(t=15, b=75), height=380,
+    xaxis=dict(title="Percentile of simulated loss", range=[49, 101]),
+    yaxis=dict(title=f"{horizon}-day portfolio loss (PKR)", tickformat=",.0f",
+               range=[loss_quantiles.min() - spread, loss_quantiles.max() + spread]),
+    updatemenus=[dict(type="buttons", x=0, y=-0.22, xanchor="left", yanchor="top",
+                      buttons=[dict(label="▶ Play", method="animate",
+                                    args=[playback, dict(mode="immediate",
+                                                     frame=dict(duration=60, redraw=False),
+                                                     transition=dict(duration=0))])])],
+)
+st.plotly_chart(risk_fig, use_container_width=True)
+st.caption(f"At {conf:.0%} confidence, the orange marker is the VaR threshold "
+           f"(PKR {var_mc * investment:,.0f}). The worst {1-conf:.0%} of simulated "
+           f"outcomes average PKR {es_mc * investment:,.0f} in loss.")
+
 left, right = st.columns(2)
 with left:
-    fig = px.histogram(x=port_sim * 100, nbins=100,
-                       labels={"x": f"{horizon}-din portfolio return (%)"},
-                       title="Simulated portfolio returns")
+    returns_pct = port_sim * 100
+    edges = np.unique(np.append(np.histogram_bin_edges(returns_pct, bins=80), -var_mc * 100))
+    counts, edges = np.histogram(returns_pct, bins=edges)
+    widths = np.diff(edges)
+    fig = go.Figure(go.Bar(
+        x=edges[:-1] + widths / 2, y=counts, width=widths,
+        marker=dict(color=np.where(edges[1:] <= -var_mc * 100, "#dc695d", "#169b88"),
+                    line_width=0),
+        hovertemplate="Return near %{x:.2f}%<br>Scenarios %{y:,}<extra></extra>",
+    ))
+    fig.update_layout(title="Simulated returns and loss tail",
+                      xaxis_title=f"{horizon}-day portfolio return (%)",
+                      yaxis_title="Simulated scenarios")
     fig.add_vline(x=-var_mc * 100, line_color="orange", annotation_text="VaR")
     fig.add_vline(x=-es_mc * 100, line_color="red", annotation_text="ES")
     st.plotly_chart(fig, use_container_width=True)
