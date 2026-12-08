@@ -43,56 +43,177 @@ else:
         st.stop()
     all_returns = load_returns(uploaded)
 
-all_stocks = list(all_returns.columns)
 
-st.sidebar.header("Inputs")
-selected = st.sidebar.multiselect("Stocks select karein (kam az kam 2)", all_stocks, default=all_stocks)
-investment = st.sidebar.number_input("Investment (PKR)", min_value=1000, value=1_000_000, step=10000)
+all_stocks = list(all_returns.columns)
+sector_map = {
+    "Banking": ["HBL", "MCB", "UBL"],
+    "Cement": ["LUCK"],
+    "Fertilizer": ["EFERT", "FFC"],
+    "Oil & Gas": ["OGDC"],
+    "Power": ["HUBC"],
+    "Technology": ["SYS"],
+}
+presets = {name: [s for s in tickers if s in all_stocks]
+           for name, tickers in sector_map.items()}
+presets = {name: tickers for name, tickers in presets.items() if tickers}
+presets["All stocks"] = all_stocks
+presets["Custom"] = []
+
+st.sidebar.header("Common simulation settings")
+default_investment = st.sidebar.number_input("Default investment (PKR)", min_value=1000,
+                                             value=1_000_000, step=10000)
 conf = st.sidebar.slider("Confidence level", 0.90, 0.99, 0.95, 0.01)
-horizon = st.sidebar.slider("Horizon (din)", 1, 30, 1)
+horizon = st.sidebar.slider("Horizon (days)", 1, 30, 1)
 n_sims = st.sidebar.select_slider("Simulations", options=[10000, 50000, 100000, 500000], value=100000)
 seed = st.sidebar.number_input("Random seed", min_value=0, value=42, step=1)
+st.sidebar.caption(f"{len(all_stocks)} stocks available in the historical dataset.")
 
-st.sidebar.subheader("Weights (relative)")
-raw = {}
-for s in selected:
-    raw[s] = st.sidebar.slider(s, 0, 100, 100 // max(len(selected), 1))
+if "portfolio_configs" not in st.session_state:
+    initial = [p for p in ["Banking", "Cement", "All stocks"] if p in presets]
+    st.session_state.portfolio_configs = [
+        {"id": i, "preset": p} for i, p in enumerate(initial)]
+    st.session_state.next_portfolio_id = len(initial)
 
-if len(selected) < 2:
-    st.warning("Kam az kam 2 stocks select karein.")
+st.subheader("Portfolio studio")
+st.caption("Create sector or custom portfolios, change their stocks, capital and relative weights, "
+           "then compare them under the same simulation settings. One-stock portfolios are allowed.")
+add_col, btn_col = st.columns([3, 1])
+with add_col:
+    new_preset = st.selectbox("New portfolio type", list(presets), key="add_portfolio_preset")
+with btn_col:
+    st.write("")
+    st.write("")
+    if st.button("＋ Add portfolio", use_container_width=True):
+        pid = st.session_state.next_portfolio_id
+        st.session_state.next_portfolio_id += 1
+        st.session_state.portfolio_configs.append({"id": pid, "preset": new_preset})
+        st.rerun()
+
+configured = []
+for config in st.session_state.portfolio_configs:
+    pid, preset = config["id"], config["preset"]
+    default_stocks = presets.get(preset, [])
+    default_name = preset if preset != "Custom" else f"Custom {pid + 1}"
+    with st.expander(f"Portfolio {pid + 1} · {preset}", expanded=False):
+        a, b = st.columns([3, 2])
+        name = a.text_input("Portfolio name", value=default_name, key=f"name_{pid}").strip()
+        name = name or f"Portfolio {pid + 1}"
+        capital = b.number_input("Investment (PKR)", min_value=1000,
+                                 value=int(default_investment), step=10000, key=f"capital_{pid}")
+        selected = st.multiselect("Stocks", all_stocks, default=default_stocks, key=f"stocks_{pid}")
+        equal = st.checkbox("Equal weights", value=True, key=f"equal_{pid}")
+        raw = []
+        if selected:
+            if equal:
+                raw = [1.0] * len(selected)
+            else:
+                cols = st.columns(min(len(selected), 3))
+                for i, stock in enumerate(selected):
+                    raw.append(cols[i % len(cols)].slider(stock, 0, 100, 100 // len(selected),
+                                                          key=f"weight_{pid}_{stock}"))
+            if sum(raw) > 0:
+                w = np.asarray(raw, dtype=float) / sum(raw)
+                st.caption("Normalized allocation: " + " · ".join(
+                    f"{s} {v:.1%}" for s, v in zip(selected, w)))
+                configured.append({"id": pid, "name": name, "label": f"{name} · #{pid + 1}",
+                                   "stocks": selected, "weights": w, "investment": capital})
+            else:
+                st.warning("At least one weight must be positive.")
+        else:
+            st.info("Choose at least one stock to include this portfolio in the comparison.")
+        if st.button("Remove portfolio", key=f"remove_{pid}"):
+            st.session_state.portfolio_configs = [
+                c for c in st.session_state.portfolio_configs if c["id"] != pid]
+            st.rerun()
+
+if not configured:
+    st.info("Add and configure at least one portfolio to begin.")
     st.stop()
-total = sum(raw.values())
-if total == 0:
-    st.warning("Kam az kam ek weight 0 se zyada rakhein.")
+
+# A shared date window and jointly simulated correlated stock returns ensure fair comparisons.
+universe = [s for s in all_stocks if any(s in p["stocks"] for p in configured)]
+common = (all_returns[universe].apply(pd.to_numeric, errors="coerce")
+          .replace([np.inf, -np.inf], np.nan).dropna())
+if len(common) < 2:
+    st.error("Insufficient common historical observations. Select other stocks.")
     st.stop()
-weights = np.array([raw[s] for s in selected], dtype=float) / total
 
-rets = all_returns[selected].apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
-if len(rets) < 2:
-    st.error("Insufficient valid historical returns.")
-    st.stop()
-mu = rets.mean().values
-cov = rets.cov().values
+@st.cache_data(max_entries=2, show_spinner=False)
+def simulate_market(returns, horizon, n_sims, seed):
+    mu = returns.mean().to_numpy()
+    cov = returns.cov().to_numpy()
+    # PSD square root works for singular covariance and single-stock portfolios too.
+    eigvals, eigvecs = np.linalg.eigh(cov)
+    root = eigvecs * np.sqrt(np.maximum(eigvals, 0.0))
+    rng = np.random.default_rng(int(seed))
+    z = rng.standard_normal((int(n_sims), len(mu)))
+    return horizon * mu + np.sqrt(horizon) * (z @ root.T), mu, cov
 
-p_mean = weights @ mu
-p_vol = np.sqrt(weights @ cov @ weights)
-
-try:
-    L = np.linalg.cholesky(cov)
-except np.linalg.LinAlgError:
-    st.error("Covariance matrix is not positive definite. Select other stocks.")
-    st.stop()
-rng = np.random.default_rng(int(seed))
-Z = rng.standard_normal((n_sims, len(selected)))
-sim = horizon * mu + np.sqrt(horizon) * (Z @ L.T)
-port_sim = sim @ weights
-
+market, mu_all, cov_all = simulate_market(common, horizon, n_sims, seed)
+rows, results = [], {}
 alpha = 1 - conf
-var_mc = -np.percentile(port_sim, alpha * 100)
-es_mc = -port_sim[port_sim <= -var_mc].mean()
+for p in configured:
+    vector = np.zeros(len(universe))
+    for s, w in zip(p["stocks"], p["weights"]):
+        vector[universe.index(s)] = w
+    port = market @ vector
+    mean = float(vector @ mu_all)
+    vol = float(np.sqrt(max(0.0, vector @ cov_all @ vector)))
+    var = float(-np.percentile(port, alpha * 100))
+    es = float(-port[port <= -var].mean())
+    historical = float(-np.percentile(common.to_numpy() @ vector, alpha * 100) * np.sqrt(horizon))
+    result = dict(p, vector=vector, mean=mean, vol=vol, var=var, es=es, historical=historical)
+    results[p["id"]] = result
+    rows.append({"Portfolio": p["label"], "Stocks": ", ".join(p["stocks"]),
+                 "Investment (PKR)": p["investment"], "Annual return (%)": mean * 252 * 100,
+                 "Annual volatility (%)": vol * np.sqrt(252) * 100,
+                 "VaR (%)": var * 100, "VaR (PKR)": var * p["investment"],
+                 "ES (%)": es * 100, "ES (PKR)": es * p["investment"],
+                 "Historical VaR (%)": historical * 100})
+comparison = pd.DataFrame(rows)
+st.subheader("Side-by-side portfolio comparison")
+st.caption(f"{len(rows)} portfolios · {len(common):,} shared historical observations · "
+           f"{horizon}-day horizon · {conf:.0%} confidence · {n_sims:,} joint scenarios. "
+           "Compare percentage risk if investments differ.")
+st.dataframe(comparison.round(3), use_container_width=True, hide_index=True)
+st.download_button("Download comparison CSV", comparison.to_csv(index=False).encode("utf-8"),
+                   file_name="portfolio_comparison.csv", mime="text/csv")
 
-hist_port = rets.values @ weights
-var_hist = -np.percentile(hist_port, alpha * 100) * np.sqrt(horizon)
+left, right = st.columns(2)
+with left:
+    fig = px.bar(comparison, x="Portfolio", y=["Annual return (%)", "Annual volatility (%)"],
+                 barmode="group", title="Annual return vs volatility",
+                 labels={"value": "Percent", "variable": "Metric"})
+    st.plotly_chart(fig, use_container_width=True, key="compare_return_vol")
+with right:
+    fig = px.bar(comparison, x="Portfolio", y=["VaR (%)", "ES (%)", "Historical VaR (%)"],
+                 barmode="group", title="Risk comparison",
+                 labels={"value": "Percent of investment", "variable": "Metric"})
+    st.plotly_chart(fig, use_container_width=True, key="compare_risk")
+
+st.subheader("Portfolio loss curves")
+levels_compare = np.unique(np.append(np.arange(50, 100, .5), [conf * 100, 99.9]))
+compare_fig = go.Figure()
+for p in results.values():
+    loss = np.percentile(-(market @ p["vector"]) * 100, levels_compare)
+    compare_fig.add_scatter(x=levels_compare, y=loss, mode="lines", name=p["label"])
+compare_fig.add_vline(x=conf * 100, line_dash="dash", annotation_text="VaR confidence")
+compare_fig.update_layout(xaxis_title="Loss percentile", yaxis_title="Loss (% of investment)",
+                          hovermode="x unified", legend_title="Portfolio")
+st.plotly_chart(compare_fig, use_container_width=True, key="compare_curves")
+
+st.divider()
+st.subheader("Individual portfolio analysis")
+detail_id = st.selectbox("Choose a portfolio for detailed charts", list(results),
+                         format_func=lambda pid: results[pid]["label"], key="detail_portfolio")
+detail = results[detail_id]
+selected = detail["stocks"]
+investment = detail["investment"]
+weights = detail["weights"]
+rets = common[selected]
+p_mean, p_vol = detail["mean"], detail["vol"]
+var_mc, es_mc, var_hist = detail["var"], detail["es"], detail["historical"]
+port_sim = market @ detail["vector"]
 
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Expected return (annual)", f"{p_mean*252*100:.2f} %")
@@ -121,6 +242,7 @@ playback = [
     go.Frame(data=[go.Scatter(x=levels[:end], y=loss_quantiles[:end])], traces=[0])
     for end in list(range(1, len(levels), 3)) + [len(levels)]
 ]
+risk_fig.frames = playback
 spread = max(float(np.ptp(loss_quantiles)) * 0.08, 1.0)
 risk_fig.update_layout(
     showlegend=False, margin=dict(t=64, b=58), height=400,
@@ -131,7 +253,7 @@ risk_fig.update_layout(
                       bgcolor="#e1fff5", bordercolor="#16735f", borderwidth=2,
                       font=dict(color="#102f29", size=16), showactive=False,
                       buttons=[dict(label="▶ Play animation", method="animate",
-                                    args=[playback, dict(mode="immediate",
+                                    args=[None, dict(mode="immediate",
                                                      frame=dict(duration=60, redraw=False),
                                                      transition=dict(duration=0))])])],
 )
