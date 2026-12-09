@@ -14,10 +14,11 @@ except (AttributeError, RuntimeError):
     initial_theme = "Light"
 _, theme_col = st.columns([4, 1])
 with theme_col:
-    theme_choice = st.radio("Theme", ["Light", "Dark"],
-                            index=0 if initial_theme == "Light" else 1,
-                            horizontal=True, key="dashboard_appearance",
-                            label_visibility="collapsed")
+    with st.container(key="theme_switch"):
+        theme_choice = st.radio("Theme", ["Light", "Dark"],
+                                index=0 if initial_theme == "Light" else 1,
+                                horizontal=True, key="dashboard_appearance",
+                                label_visibility="collapsed")
 
 dark_mode = theme_choice == "Dark"
 bg = "#0e1117" if dark_mode else "#ffffff"
@@ -25,6 +26,16 @@ panel = "#202633" if dark_mode else "#f0f2f6"
 fg = "#fafafa" if dark_mode else "#262730"
 border = "#414958" if dark_mode else "#d7dce4"
 grid = "#363e4a" if dark_mode else "#e5e7eb"
+muted = "#aab4c4" if dark_mode else "#596579"
+hover = "#303c4d" if dark_mode else "#e8eef6"
+tag = "#28485a" if dark_mode else "#e2f0f6"
+accent = "#72ded5" if dark_mode else "#137b83"
+drop_fill = "#4aa8ca" if dark_mode else "#d7f2ff"
+drop_shadow = "#0c334d" if dark_mode else "#8dbbd1"
+drop_text = "#ffffff" if dark_mode else "#184960"
+track = "#172f46" if dark_mode else "#edf5fa"
+hero_bg = "linear-gradient(110deg, #0b192d, #103748)" if dark_mode else "linear-gradient(110deg, #ffffff, #e9f7f6)"
+hero_fg = "#ffffff" if dark_mode else "#123948"
 st.markdown(f"""
 <style>
 .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {{
@@ -63,6 +74,129 @@ st.markdown(f"""
 [data-testid="stButton"] button p, [data-testid="stDownloadButton"] button p,
 [data-testid="stRadio"] label p, [data-testid="stCheckbox"] label p {{
     color: {fg} !important;
+}}
+
+/* Apply the selected palette to menus mounted outside the app, too. */
+:root, .stApp, [data-testid="stAppViewContainer"], [data-baseweb="popover"],
+[data-testid="stSidebar"], [data-testid="stDialog"] {{
+    --background-color: {bg};
+    --secondary-background-color: {panel};
+    --text-color: {fg};
+    --primary-color: {accent};
+    --gdg-bg-cell: {bg};
+    --gdg-bg-cell-medium: {panel};
+    --gdg-bg-header: {panel};
+    --gdg-bg-header-has-focus: {hover};
+    --gdg-bg-header-hovered: {hover};
+    --gdg-text-dark: {fg};
+    --gdg-text-medium: {muted};
+    --gdg-text-light: {muted};
+    --gdg-border-color: {border};
+    --gdg-accent-color: {accent};
+    color-scheme: {"dark" if dark_mode else "light"};
+}}
+[data-baseweb="popover"], [data-baseweb="popover"] > div,
+[data-baseweb="popover"] [data-baseweb="menu"],
+[data-baseweb="popover"] ul, [data-baseweb="popover"] li,
+[data-baseweb="menu"], [role="listbox"], [role="menu"],
+[role="option"], [role="menuitem"], [data-testid="stSelectboxVirtualDropdown"],
+[data-testid="stMultiSelectVirtualDropdown"] {{
+    background: {bg} !important; color: {fg} !important;
+    border-color: {border} !important;
+}}
+[data-baseweb="popover"] [role="option"]:hover,
+[data-baseweb="popover"] [role="option"][aria-selected="true"],
+[data-baseweb="popover"] [role="menuitem"]:hover,
+[data-baseweb="popover"] li:hover,
+[role="option"]:hover, [role="option"][aria-selected="true"] {{
+    background: {hover} !important; color: {fg} !important;
+}}
+[data-baseweb="select"] [data-baseweb="tag"] {{
+    background: {tag} !important; color: {fg} !important;
+    border-color: {border} !important;
+}}
+[data-baseweb="tag"] *, [data-baseweb="select"] input,
+[data-baseweb="popover"] :is(p, span, li, div[role="option"]),
+[data-testid="stMarkdownContainer"] :is(ul, ol, li),
+[data-testid="stRadio"] label, [data-testid="stCheckbox"] label {{
+    color: {fg} !important;
+}}
+[data-testid="stMarkdownContainer"] li::marker {{ color: {accent} !important; }}
+[data-testid="stRadio"] label > div:first-child,
+[data-testid="stCheckbox"] label > div:first-child {{
+    border-color: {accent} !important;
+}}
+[data-testid="stRadio"] label:has(input:not(:checked)) > div:first-child,
+[data-testid="stCheckbox"] label:has(input:not(:checked)) > div:first-child {{
+    background-color: {bg} !important;
+}}
+[data-testid="stRadio"] label:has(input:checked) > div:first-child,
+[data-testid="stCheckbox"] label:has(input:checked) > div:first-child {{
+    background-color: {accent} !important;
+}}
+[data-testid="stTextInput"] input::placeholder,
+[data-testid="stMultiSelect"] input::placeholder {{ color: {muted} !important; }}
+[data-testid="stExpander"] summary, [data-testid="stExpander"] details,
+[data-testid="stFileUploaderDropzone"], [data-testid="stDataFrame"],
+[data-testid="stDataFrame"] [role="toolbar"] {{
+    background-color: {bg} !important; color: {fg} !important;
+    border-color: {border} !important;
+}}
+[data-testid="stDataFrame"] {{
+    --gdg-bg-cell: {bg}; --gdg-bg-header: {panel};
+    --gdg-text-dark: {fg}; --gdg-text-medium: {muted};
+    --gdg-border-color: {border};
+}}
+.risk-heading {{ background: {hero_bg} !important; color: {hero_fg} !important; }}
+.risk-heading h1 {{ color: {hero_fg} !important; }}
+.risk-heading small {{ color: {accent} !important; }}
+/* A liquid droplet glides between the two real, keyboard-accessible radio controls. */
+.st-key-theme_switch [role="radiogroup"] {{
+    position: relative; isolation: isolate; display: flex; flex-direction: row;
+    gap: 0 !important; padding: 4px; width: 164px; max-width: 100%;
+    margin-left: auto; border: 1px solid {border}; border-radius: 999px;
+    background: {track}; min-height: 44px; box-sizing: border-box;
+    box-shadow: inset 0 2px 6px #00000010;
+}}
+.st-key-theme_switch [role="radiogroup"]::before {{
+    content: ""; position: absolute; pointer-events: none; z-index: -1;
+    left: 4px; top: 4px; bottom: 4px; width: calc(50% - 4px);
+    border-radius: 55% 46% 53% 47% / 54% 49% 51% 46%;
+    background: radial-gradient(ellipse at 28% 20%, #ffffffdc 0%, #ffffff55 18%, transparent 44%),
+                linear-gradient(145deg, {drop_fill}, {drop_shadow});
+    box-shadow: inset 0 -3px 5px #00000022, 0 2px 6px #00000020;
+    transform: translateX({"100%" if dark_mode else "0%"});
+    transition: transform .48s cubic-bezier(.35,1.55,.54,1), border-radius .38s ease, background .3s ease;
+}}
+.st-key-theme_switch [role="radiogroup"]:has(label:last-child input:checked)::before {{
+    transform: translateX(100%); border-radius: 46% 55% 47% 53% / 49% 54% 46% 51%;
+}}
+.st-key-theme_switch [role="radiogroup"]:has(label:first-child input:checked)::before {{
+    transform: translateX(0%); border-radius: 55% 46% 53% 47% / 54% 49% 51% 46%;
+}}
+.st-key-theme_switch [role="radiogroup"]:has(label:active)::before {{
+    border-radius: 62% 38% 60% 40% / 45% 58% 42% 55%;
+}}
+.st-key-theme_switch [role="radiogroup"] label {{
+    flex: 1 1 50%; justify-content: center; align-items: center;
+    position: relative; z-index: 1; margin: 0 !important; padding: 4px 0 !important;
+    min-width: 0; cursor: pointer;
+}}
+.st-key-theme_switch [role="radiogroup"] label > div:first-child {{
+    position: absolute !important; width: 1px !important; height: 1px !important;
+    opacity: 0 !important; pointer-events: none; overflow: hidden;
+}}
+.st-key-theme_switch [role="radiogroup"] label p {{
+    font-size: .85rem; font-weight: 650; color: {muted} !important; margin: 0 !important;
+}}
+.st-key-theme_switch [role="radiogroup"] label:has(input:checked) p {{
+    color: {drop_text} !important;
+}}
+.st-key-theme_switch [role="radiogroup"] label:focus-within {{
+    outline: 2px solid {accent}; outline-offset: -2px; border-radius: 999px;
+}}
+@media (prefers-reduced-motion: reduce) {{
+    .st-key-theme_switch [role="radiogroup"]::before {{ transition: none; }}
 }}
 </style>
 """, unsafe_allow_html=True)
