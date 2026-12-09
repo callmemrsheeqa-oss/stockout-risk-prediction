@@ -632,6 +632,98 @@ with right:
     themed_plotly_chart(fig2, use_container_width=True)
 
 st.divider()
+st.subheader("Monte Carlo simulation")
+st.caption(f"{detail['label']} · PKR {investment:,.0f} initial investment · "
+           f"{horizon}-day horizon · {n_sims:,} scenarios · seed {seed}. "
+           "Uses the selected portfolio, historical returns, actual weights and common simulation settings.")
+
+@st.cache_data(max_entries=8, show_spinner=False)
+def simulation_paths(terminal_returns, daily_vol, horizon, seed, sample_id, capital):
+    # Draw a reproducible sample of the existing Monte Carlo outcomes.
+    rng = np.random.default_rng(np.random.SeedSequence([int(seed), 27183, int(sample_id)]))
+    count = min(40, len(terminal_returns))
+    idx = rng.choice(len(terminal_returns), count, replace=False)
+    terminal = terminal_returns[idx]
+    # Gaussian bridge under the existing additive normal-return model:
+    # conditional daily shocks sum to zero, so each path ends at its original outcome.
+    shocks = rng.standard_normal((count, horizon)) * daily_vol
+    shocks -= shocks.mean(axis=1, keepdims=True)
+    paths = np.column_stack((np.zeros(count),
+                             np.cumsum(shocks + terminal[:, None] / horizon, axis=1)))
+    paths[:, -1] = terminal
+    return capital * (1 + paths), idx
+
+if "simulation_sample_id" not in st.session_state:
+    st.session_state.simulation_sample_id = 0
+if st.button("Show another sample of simulation paths", key="simulation_next_sample"):
+    st.session_state.simulation_sample_id += 1
+
+paths, scenario_ids = simulation_paths(port_sim, p_vol, horizon, seed,
+                                      st.session_state.simulation_sample_id, investment)
+gain_count = int(np.count_nonzero(port_sim >= 0))
+loss_count = int(np.count_nonzero(port_sim < 0))
+m1, m2, m3 = st.columns(3)
+m1.metric("Profit / no loss", f"{gain_count / len(port_sim):.1%}",
+          f"{gain_count:,} scenarios")
+m2.metric("Loss scenarios", f"{loss_count / len(port_sim):.1%}",
+          f"{loss_count:,} scenarios", delta_color="inverse")
+m3.metric(f"{conf:.0%} VaR loss", f"PKR {var_mc * investment:,.0f}")
+
+days = np.arange(horizon + 1)
+sim_fig = go.Figure()
+for scenario_id, path in zip(scenario_ids, paths):
+    color = "#169b88" if path[-1] >= investment else "#dc695d"
+    sim_fig.add_scatter(
+        x=days, y=path, mode="lines+markers" if horizon == 1 else "lines",
+        line=dict(color=color, width=1.5), marker=dict(size=5),
+        opacity=0.65, showlegend=False, name=f"Scenario {scenario_id + 1}",
+        hovertemplate="Day %{x}<br>Portfolio value PKR %{y:,.0f}<extra>%{fullData.name}</extra>",
+    )
+sim_fig.add_scatter(
+    x=[horizon], y=[investment * (1 - var_mc)], mode="markers",
+    marker=dict(color="#f08739", size=13, symbol="diamond"),
+    name=f"{conf:.0%} VaR ending-value threshold",
+    hovertemplate="VaR ending value PKR %{y:,.0f}<extra></extra>",
+)
+sim_fig.add_hline(y=investment, line_dash="dash", line_color=muted,
+                  annotation_text="Initial investment", annotation_font_color=fg)
+lo = min(float(paths.min()), float(investment * (1 - var_mc)))
+hi = max(float(paths.max()), float(investment * (1 - var_mc)))
+padding = max((hi - lo) * 0.06, investment * 0.001)
+sim_fig.update_layout(
+    height=460, margin=dict(t=65, b=45), hovermode="closest",
+    xaxis=dict(title="Horizon (days)", range=[0, horizon + 0.12], dtick=max(1, horizon // 10)),
+    yaxis=dict(title="Portfolio value (PKR)", tickformat=",.0f",
+               range=[lo - padding, hi + padding]),
+    legend=dict(orientation="h", y=-0.19),
+    updatemenus=[dict(type="buttons", x=0, y=1.15, xanchor="left", yanchor="top",
+                      bgcolor=panel, bordercolor=border, font=dict(color=fg),
+                      showactive=False, buttons=[
+                          dict(label="▶ Play paths", method="animate",
+                               args=[None, dict(mode="immediate", fromcurrent=False,
+                                                frame=dict(duration=180, redraw=True),
+                                                transition=dict(duration=0))]),
+                          dict(label="Pause", method="animate",
+                               args=[[None], dict(mode="immediate",
+                                                  frame=dict(duration=0, redraw=False),
+                                                  transition=dict(duration=0))]),
+                      ])],
+)
+sim_fig.frames = [
+    go.Frame(name=str(day), traces=list(range(len(paths))),
+             data=[go.Scatter(x=days[:day + 1], y=path[:day + 1]) for path in paths])
+    for day in range(horizon + 1)
+]
+themed_plotly_chart(sim_fig, use_container_width=True, key="monte_carlo_paths")
+st.caption(f"Showing {len(paths)} of {len(port_sim):,} simulated paths. Green = ends at or above "
+           "initial investment; red = ends below it; orange diamond = ending-value VaR threshold. "
+           "The summary uses all scenarios, not just the displayed sample.")
+st.caption("Intermediate daily values are conditional Gaussian paths consistent with the original "
+           "additive normal-return model; their final values are the actual simulated outcomes used "
+           "for VaR and ES. Showing another sample does not change the risk estimates. "
+           "Change the common random seed to regenerate market outcomes. These are possible paths, not forecasts.")
+
+st.divider()
 st.subheader("Portfolio loss curves")
 levels_compare = np.unique(np.append(np.arange(50, 100, .5), [conf * 100, 99.9]))
 compare_fig = go.Figure()
