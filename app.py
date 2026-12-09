@@ -7,20 +7,25 @@ import streamlit as st
 
 st.set_page_config(page_title="Portfolio Risk & VaR Simulator", layout="wide")
 
-# Session-local appearance control; no simulation or portfolio settings are changed.
+# Session-local appearance control; a single real button, no radio controls.
 try:
     initial_theme = "Dark" if st.context.theme.type == "dark" else "Light"
 except (AttributeError, RuntimeError):
     initial_theme = "Light"
+if "theme_is_dark" not in st.session_state:
+    st.session_state.theme_is_dark = initial_theme == "Dark"
+
+def flip_theme():
+    st.session_state.theme_is_dark = not st.session_state.theme_is_dark
+    st.session_state.theme_just_changed = True
+
+dark_mode = st.session_state.theme_is_dark
+theme_animate = st.session_state.pop("theme_just_changed", False)
 _, theme_col = st.columns([4, 1])
 with theme_col:
-    with st.container(key="theme_switch"):
-        theme_choice = st.radio("Theme", ["Light", "Dark"],
-                                index=0 if initial_theme == "Light" else 1,
-                                horizontal=True, key="dashboard_appearance",
-                                label_visibility="collapsed")
+    st.button("Light　　Dark", key="theme_slide", on_click=flip_theme,
+              help="Switch to light theme" if dark_mode else "Switch to dark theme")
 
-dark_mode = theme_choice == "Dark"
 bg = "#0e1117" if dark_mode else "#ffffff"
 panel = "#202633" if dark_mode else "#f0f2f6"
 fg = "#fafafa" if dark_mode else "#262730"
@@ -150,56 +155,105 @@ st.markdown(f"""
 .risk-heading {{ background: {hero_bg} !important; color: {hero_fg} !important; }}
 .risk-heading h1 {{ color: {hero_fg} !important; }}
 .risk-heading small {{ color: {accent} !important; }}
-/* A liquid droplet glides between the two real, keyboard-accessible radio controls. */
-.st-key-theme_switch [role="radiogroup"] {{
-    position: relative; isolation: isolate; display: flex; flex-direction: row;
-    gap: 0 !important; padding: 4px; width: 164px; max-width: 100%;
-    margin-left: auto; border: 1px solid {border}; border-radius: 999px;
-    background: {track}; min-height: 44px; box-sizing: border-box;
-    box-shadow: inset 0 2px 6px #00000010;
+
+/* BaseWeb select arrows and their wrappers must not inherit the native dark palette. */
+[data-baseweb="select"] > div {{
+    background: {bg} !important;
+    border-color: {border} !important;
 }}
-.st-key-theme_switch [role="radiogroup"]::before {{
+[data-baseweb="select"] > div :is(div, button, span):not([data-baseweb="tag"]):not([data-baseweb="tag"] *) {{
+    background-color: transparent !important;
+    color: {fg} !important;
+}}
+[data-baseweb="select"] svg {{
+    color: {fg} !important;
+    fill: currentColor !important;
+}}
+[data-baseweb="select"] input {{ background: transparent !important; color: {fg} !important; }}
+[data-baseweb="select"] [data-baseweb="tag"] {{ background: {tag} !important; }}
+[data-baseweb="popover"] [role="option"] > div,
+[data-baseweb="popover"] [role="option"] > div > div {{
+    background-color: transparent !important; color: {fg} !important;
+}}
+
+/* Single-button liquid slide, with no visible radio dots or overlapping controls. */
+.st-key-theme_slide {{
+    display: flex; justify-content: flex-end;
+}}
+.st-key-theme_slide button {{
+    position: relative !important; isolation: isolate; overflow: hidden;
+    width: 164px; max-width: 100%; min-height: 44px;
+    padding: 5px 8px !important; border-radius: 999px !important;
+    background: {track} !important; border: 1px solid {border} !important;
+    color: {fg} !important; box-shadow: inset 0 2px 6px #00000013;
+}}
+.st-key-theme_slide button::before {{
     content: ""; position: absolute; pointer-events: none; z-index: -1;
     left: 4px; top: 4px; bottom: 4px; width: calc(50% - 4px);
-    border-radius: 55% 46% 53% 47% / 54% 49% 51% 46%;
-    background: radial-gradient(ellipse at 28% 20%, #ffffffdc 0%, #ffffff55 18%, transparent 44%),
+    border-radius: 49% 51% 48% 52% / 55% 48% 52% 45%;
+    background: radial-gradient(ellipse at 30% 22%, #ffffffee, #ffffff55 20%, transparent 48%),
                 linear-gradient(145deg, {drop_fill}, {drop_shadow});
-    box-shadow: inset 0 -3px 5px #00000022, 0 2px 6px #00000020;
+    box-shadow: inset 0 -3px 5px #00000022, 0 2px 6px #00000024;
     transform: translateX({"100%" if dark_mode else "0%"});
-    transition: transform .48s cubic-bezier(.35,1.55,.54,1), border-radius .38s ease, background .3s ease;
+    animation: {"liquid-right .52s both" if theme_animate and dark_mode else "liquid-left .52s both" if theme_animate else "none"};
 }}
-.st-key-theme_switch [role="radiogroup"]:has(label:last-child input:checked)::before {{
-    transform: translateX(100%); border-radius: 46% 55% 47% 53% / 49% 54% 46% 51%;
+.st-key-theme_slide button [data-testid="stMarkdownContainer"] {{
+    position: relative; z-index: 1; background: transparent !important;
+    width: 100%; text-align: center;
 }}
-.st-key-theme_switch [role="radiogroup"]:has(label:first-child input:checked)::before {{
-    transform: translateX(0%); border-radius: 55% 46% 53% 47% / 54% 49% 51% 46%;
+.st-key-theme_slide button p {{
+    color: {fg} !important; font-weight: 650 !important;
+    font-size: .85rem; white-space: pre; margin: 0 !important;
 }}
-.st-key-theme_switch [role="radiogroup"]:has(label:active)::before {{
-    border-radius: 62% 38% 60% 40% / 45% 58% 42% 55%;
+.st-key-theme_slide button:hover {{ border-color: {accent} !important; }}
+.st-key-theme_slide button:focus-visible {{ outline: 2px solid {accent} !important; outline-offset: 3px; }}
+@keyframes liquid-right {{
+    0% {{ transform: translateX(0%); }}
+    45% {{ transform: translateX(55%) scaleX(1.15) scaleY(.86); }}
+    78% {{ transform: translateX(105%) scaleX(.95) scaleY(1.05); }}
+    100% {{ transform: translateX(100%); }}
 }}
-.st-key-theme_switch [role="radiogroup"] label {{
-    flex: 1 1 50%; justify-content: center; align-items: center;
-    position: relative; z-index: 1; margin: 0 !important; padding: 4px 0 !important;
-    min-width: 0; cursor: pointer;
-}}
-.st-key-theme_switch [role="radiogroup"] label > div:first-child {{
-    position: absolute !important; width: 1px !important; height: 1px !important;
-    opacity: 0 !important; pointer-events: none; overflow: hidden;
-}}
-.st-key-theme_switch [role="radiogroup"] label p {{
-    font-size: .85rem; font-weight: 650; color: {muted} !important; margin: 0 !important;
-}}
-.st-key-theme_switch [role="radiogroup"] label:has(input:checked) p {{
-    color: {drop_text} !important;
-}}
-.st-key-theme_switch [role="radiogroup"] label:focus-within {{
-    outline: 2px solid {accent}; outline-offset: -2px; border-radius: 999px;
+@keyframes liquid-left {{
+    0% {{ transform: translateX(100%); }}
+    45% {{ transform: translateX(45%) scaleX(1.15) scaleY(.86); }}
+    78% {{ transform: translateX(-5%) scaleX(.95) scaleY(1.05); }}
+    100% {{ transform: translateX(0%); }}
 }}
 @media (prefers-reduced-motion: reduce) {{
-    .st-key-theme_switch [role="radiogroup"]::before {{ transition: none; }}
+    .st-key-theme_slide button::before {{ animation: none !important; }}
 }}
+
+/* HTML tables use the actual selected palette instead of Streamlit's canvas theme. */
+.themed-table-scroll {{
+    width: 100%; overflow: auto; max-height: 440px;
+    border: 1px solid {border}; border-radius: 9px; background: {bg};
+}}
+.themed-table-scroll table {{
+    border-collapse: separate !important; border-spacing: 0;
+    width: 100%; min-width: max-content; margin: 0 !important;
+    font-size: .85rem; color: {fg} !important; background: {bg} !important;
+}}
+.themed-table-scroll table :is(th, td) {{
+    padding: 9px 11px !important; text-align: left;
+    border: 0 !important; border-bottom: 1px solid {border} !important;
+    border-right: 1px solid {border} !important;
+    color: {fg} !important; background: {bg} !important; white-space: nowrap;
+}}
+.themed-table-scroll table th {{
+    position: sticky; top: 0; z-index: 1; font-weight: 650;
+    background: {panel} !important;
+}}
+.themed-table-scroll table tr:hover td {{ background: {hover} !important; }}
+.themed-table-scroll table tr:last-child td {{ border-bottom: 0 !important; }}
+.themed-table-scroll table :is(th, td):last-child {{ border-right: 0 !important; }}
 </style>
 """, unsafe_allow_html=True)
+
+def themed_dataframe(frame):
+    # Pandas escapes user-provided names and stock labels before rendering.
+    table = frame.to_html(index=False, escape=True, border=0, na_rep="—")
+    st.markdown('<div class="themed-table-scroll">' + table + '</div>',
+                unsafe_allow_html=True)
 
 def themed_plotly_chart(fig, **kwargs):
     # Explicit layout colors ensure Plotly follows the dashboard control.
@@ -449,8 +503,7 @@ for start in range(0, len(configured), 2):
                 if allocation_view in ("Stock weights", "Both"):
                     show_allocation_pie(frame, "Stock", "Stock allocation", stock_colors,
                                         f"stock_pie_{p['id']}")
-                st.dataframe(frame.round(2), hide_index=True, use_container_width=True,
-                             key=f"allocation_table_{p['id']}")
+                themed_dataframe(frame.round(2))
                 st.caption(f"Total allocated: {p['weights'].sum():.0%}")
 
 market, mu_all, cov_all = simulate_market(common, horizon, n_sims, seed)
@@ -479,7 +532,7 @@ st.subheader("Side-by-side portfolio comparison")
 st.caption(f"{len(rows)} portfolios · {len(common):,} shared historical observations · "
            f"{horizon}-day horizon · {conf:.0%} confidence · {n_sims:,} joint scenarios. "
            "Compare percentage risk if investments differ.")
-st.dataframe(comparison.round(3), use_container_width=True, hide_index=True)
+themed_dataframe(comparison.round(3))
 st.download_button("Download comparison CSV", comparison.to_csv(index=False).encode("utf-8"),
                    file_name="portfolio_comparison.csv", mime="text/csv")
 
